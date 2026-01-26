@@ -24,6 +24,8 @@ Play online: https://ymei.github.io/nifty-routing-board-game/
 - R: reset board
 - C: clear all pieces
 - D: clear routing map
+- F: fill routing pattern (row funnel toward exit)
+- G: fill routing pattern (column funnel toward exit)
 - 1..9: place that many pieces randomly
 - 0: place 10 random pieces
 
@@ -71,3 +73,4 @@ You can configure the board at runtime via query params or JS:
 Notes:
 - `seed=0` uses a random seed.
 - Invalid configs are ignored (see console warning).
+- Programmable routing: `window.setRoutingPattern(0)` for row funnel, `window.setRoutingPattern(1)` for column funnel.

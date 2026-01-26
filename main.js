@@ -165,6 +165,11 @@ function applyGameConfig(cfg) {
   if (!ok) console.warn('set_game_config failed', cfg);
 }
 
+function applyRoutingPattern(kind) {
+  if (!wasm || !wasm.exports.set_routing_pattern) return;
+  wasm.exports.set_routing_pattern(kind | 0);
+}
+
 const params = new URLSearchParams(window.location.search);
 const parsed = {
   width: parseInt(params.get('w'), 10),
@@ -177,6 +182,7 @@ const parsed = {
 const hasAnyParam = ['w','h','outx','outy','seed','history'].some(k => params.has(k));
 if (hasAnyParam) applyGameConfig(parsed);
 window.setGameConfig = applyGameConfig;
+window.setRoutingPattern = applyRoutingPattern;
 
 function sendPointer(e, type) {
   if (!wasm) return;

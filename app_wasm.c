@@ -52,6 +52,9 @@ extern void gl_draw_elements(int mode, int count, int type, int offset);
 extern void gl_draw_arrays(int mode, int first, int count);
 extern unsigned int now_ms(void);
 
+__attribute__((export_name("set_routing_pattern")))
+void set_routing_pattern(int kind);
+
 // Minimal libc replacements (avoid JS shims and imports)
 typedef unsigned int size_t;
 void* memset(void* dst, int val, size_t len){ unsigned char* d=(unsigned char*)dst; unsigned char v=(unsigned char)val; for(size_t i=0;i<len;i++) d[i]=v; return dst; }
@@ -416,6 +419,10 @@ void on_key(int code, int down) {
     } else if (code=='D') {
         game_clear_dirs(&game);
         game_reset_history(&game);
+    } else if (code=='F') {
+        set_routing_pattern(0);
+    } else if (code=='G') {
+        set_routing_pattern(1);
     } else if (code>='0' && code<='9') {
         int n = (code=='0') ? 10 : (code - '0');
         place_random_pieces(n);
@@ -430,6 +437,18 @@ void on_key(int code, int down) {
 // Exports
 __attribute__((export_name("set_viewport")))
 void set_viewport(int w, int h) { vp_w=w; vp_h=h; }
+
+__attribute__((export_name("set_routing_pattern")))
+void set_routing_pattern(int kind) {
+    if (kind == 0) {
+        game_fill_routing_row_funnel(&game);
+    } else if (kind == 1) {
+        game_fill_routing_col_funnel(&game);
+    } else {
+        return;
+    }
+    game_reset_history(&game);
+}
 
 __attribute__((export_name("set_game_config")))
 int set_game_config(int w, int h, int out_x, int out_y, int seed, int history_cap) {

@@ -12,6 +12,7 @@ $(WASM): $(SRC) $(INC) Makefile
 	  -Wl,--no-entry \
 	  -Wl,--export=init -Wl,--export=frame -Wl,--export=set_viewport \
 	  -Wl,--export=set_game_config \
+	  -Wl,--export=set_routing_pattern \
 	  -Wl,--export=on_pointer -Wl,--export=on_key \
 	  -Wl,--export-memory \
 	  -Wl,--initial-memory=2097152 -Wl,--max-memory=16777216 \

@@ -96,6 +96,9 @@ int game_undo(Game *g);  /* returns 1 if undone */
 
 int game_score(const Game *g);
 
+void game_fill_routing_row_funnel(Game *g);
+void game_fill_routing_col_funnel(Game *g);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

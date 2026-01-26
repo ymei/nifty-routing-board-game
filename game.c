@@ -246,3 +246,41 @@ int game_step(Game *g) {
 int game_score(const Game *g) {
     return g->turns + 2 * g->eaten;
 }
+
+void game_fill_routing_row_funnel(Game *g) {
+    if (!g) return;
+    for (int y = 0; y < g->height; ++y) {
+        for (int x = 0; x < g->width; ++x) {
+            int dir = GAME_DIR_NONE;
+            if (y < g->out_y) {
+                dir = GAME_DIR_DOWN;
+            } else if (y > g->out_y) {
+                dir = GAME_DIR_UP;
+            } else {
+                if (x < g->out_x) dir = GAME_DIR_RIGHT;
+                else if (x > g->out_x) dir = GAME_DIR_LEFT;
+                else dir = GAME_DIR_UP;
+            }
+            g->dir[game_index(g, x, y)] = (uint8_t)dir;
+        }
+    }
+}
+
+void game_fill_routing_col_funnel(Game *g) {
+    if (!g) return;
+    for (int y = 0; y < g->height; ++y) {
+        for (int x = 0; x < g->width; ++x) {
+            int dir = GAME_DIR_NONE;
+            if (x < g->out_x) {
+                dir = GAME_DIR_RIGHT;
+            } else if (x > g->out_x) {
+                dir = GAME_DIR_LEFT;
+            } else {
+                if (y < g->out_y) dir = GAME_DIR_DOWN;
+                else if (y > g->out_y) dir = GAME_DIR_UP;
+                else dir = GAME_DIR_UP;
+            }
+            g->dir[game_index(g, x, y)] = (uint8_t)dir;
+        }
+    }
+}
