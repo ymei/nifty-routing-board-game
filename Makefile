@@ -1,8 +1,12 @@
-CLANG  ?= clang
-TARGET ?= wasm32
-WASM    = main.wasm
-INC     = game.h
-SRC     = app_wasm.c game.c
+CLANG   ?= clang
+TARGET  ?= wasm32
+WASM     = main.wasm
+INC      = game.h
+SRC      = app_wasm.c game.c
+RL_CC   ?= clang-mp-19
+RL_CFLAGS ?= -std=c11 -O2
+RL_DEMO  = rl_demo
+RL_SRC   = rl_demo.c game.c
 
 all: $(WASM)
 
@@ -22,4 +26,7 @@ $(WASM): $(SRC) $(INC) Makefile
 
 .PHONY: clean
 clean:
-	rm -f $(WASM)
+	rm -f $(WASM) $(RL_DEMO)
+
+$(RL_DEMO): $(RL_SRC) $(INC) Makefile
+	$(RL_CC) $(RL_CFLAGS) -o $(RL_DEMO) $(RL_SRC)
