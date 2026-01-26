@@ -153,6 +153,31 @@ imports.env.js_init();
 resize();
 wasm.exports.init();
 
+function applyGameConfig(cfg) {
+  if (!wasm || !wasm.exports.set_game_config) return;
+  const w = Number.isFinite(cfg.width) ? cfg.width : 0;
+  const h = Number.isFinite(cfg.height) ? cfg.height : 0;
+  const outX = Number.isFinite(cfg.outX) ? cfg.outX : -1;
+  const outY = Number.isFinite(cfg.outY) ? cfg.outY : -1;
+  const seed = Number.isFinite(cfg.seed) ? cfg.seed : 0;
+  const history = Number.isFinite(cfg.history) ? cfg.history : 0;
+  const ok = wasm.exports.set_game_config(w, h, outX, outY, seed, history);
+  if (!ok) console.warn('set_game_config failed', cfg);
+}
+
+const params = new URLSearchParams(window.location.search);
+const parsed = {
+  width: parseInt(params.get('w'), 10),
+  height: parseInt(params.get('h'), 10),
+  outX: parseInt(params.get('outx'), 10),
+  outY: parseInt(params.get('outy'), 10),
+  seed: parseInt(params.get('seed'), 10),
+  history: parseInt(params.get('history'), 10),
+};
+const hasAnyParam = ['w','h','outx','outy','seed','history'].some(k => params.has(k));
+if (hasAnyParam) applyGameConfig(parsed);
+window.setGameConfig = applyGameConfig;
+
 function sendPointer(e, type) {
   if (!wasm) return;
   const rect = canvas.getBoundingClientRect();

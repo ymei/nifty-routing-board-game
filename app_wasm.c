@@ -9,6 +9,8 @@
 #define GL_UNSIGNED_SHORT             0x1403
 #define GL_COLOR_BUFFER_BIT           0x4000
 
+#include "game.h"
+
 // JS interop
 extern void js_init(void);
 extern void debug_log(const char* s);
@@ -58,16 +60,6 @@ void* memmove(void* dst, const void* src, size_t len){ unsigned char* d=(unsigne
 int memcmp(const void* a, const void* b, size_t len){ const unsigned char* A=(const unsigned char*)a; const unsigned char* B=(const unsigned char*)b; for(size_t i=0;i<len;i++){ int diff=(int)A[i]-(int)B[i]; if(diff) return diff; } return 0; }
 
 // -------------------------------------------------
-// Game configuration
-#define W 10
-#define H 10
-static const int OUT_X = 5;
-static const int OUT_Y = 0;
-
-// Directions (each tile stores only a shift-out direction)
-enum Dir { DIR_NONE=0, DIR_UP=1, DIR_RIGHT=2, DIR_DOWN=3, DIR_LEFT=4 };
-
-// -------------------------------------------------
 // Globals
 static int prog;                 // rectangles program
 static int u_rect, u_color, u_res;
@@ -80,25 +72,19 @@ static int tri_vao, tri_vbo;
 static int a_pos_tri = 0;
 static int vp_w = 1, vp_h = 1;
 
-static int turns = 0;
-static int eaten = 0;
 static int running = 0;
 static int mode_routing = 0; // 0=placement, 1=routing
 static float step_accum = 0.0f;
 static float invalid_flash = 0.0f;
-static int pieces_remaining = 0;
-
-static unsigned char occ[H][W];
-static unsigned char dir_map[H][W];
-static unsigned char collided[H][W]; // 1 if multiple pieces arrived here in last step
-
-// RNG (xorshift32)
-static unsigned int rng_state = 1u;
-static unsigned int rng_next(void){
-    unsigned int x = rng_state; x ^= x << 13; x ^= x >> 17; x ^= x << 5; rng_state = x ? x : 1u; return rng_state;
-}
-static void rng_seed(unsigned int s){ rng_state = s ? s : 1u; }
-static int rand_range(int n){ return (int)(rng_next() % (unsigned int)n); }
+static Game game;
+static const GameConfig game_default = {
+    10, /* width */
+    10, /* height */
+    5,  /* out_x */
+    0,  /* out_y */
+    0,  /* history_cap */
+    1   /* seed (overridden in init) */
+};
 
 // Board layout in pixels (computed per frame)
 static float tile_px = 40.0f;
@@ -204,11 +190,11 @@ static void compute_layout(void) {
     float margin = 12.0f;
     float usable_w = (float)vp_w - 2.0f * margin;
     float usable_h = (float)vp_h - 2.0f * margin;
-    tile_px = (usable_w / W);
-    if (usable_h / H < tile_px) tile_px = usable_h / H;
+    tile_px = (usable_w / (float)game.width);
+    if (usable_h / (float)game.height < tile_px) tile_px = usable_h / (float)game.height;
     tile_px = (float)(int)tile_px; // snap to pixel
-    board_w = tile_px * W;
-    board_h = tile_px * H;
+    board_w = tile_px * (float)game.width;
+    board_h = tile_px * (float)game.height;
     board_x = ((float)vp_w - board_w) * 0.5f;
     board_y = ((float)vp_h - board_h) * 0.5f;
 }
@@ -220,18 +206,18 @@ static void draw_grid(void) {
     // Grid lines
     float t = 1.0f; // line thickness in px
     float gx = board_x, gy = board_y;
-    for (int i=0;i<=W;i++) {
+    for (int i=0;i<=game.width;i++) {
         float x = gx + i*tile_px;
         draw_rect(x, gy, t, board_h, 0.35f, 0.35f, 0.38f, 1.0f);
     }
-    for (int j=0;j<=H;j++) {
+    for (int j=0;j<=game.height;j++) {
         float y = gy + j*tile_px;
         draw_rect(gx, y, board_w, t, 0.35f, 0.35f, 0.38f, 1.0f);
     }
 
     // Output tile highlight (yellow border)
-    float x = board_x + OUT_X * tile_px;
-    float y = board_y + OUT_Y * tile_px;
+    float x = board_x + (float)game.out_x * tile_px;
+    float y = board_y + (float)game.out_y * tile_px;
     float m = 2.0f;
     float c = 0.96f;
     draw_rect(x, y, tile_px, m, c, c, 0.20f, 1.0f);
@@ -246,7 +232,7 @@ static void draw_hline(float x0, float x1, float yc, float th){ if (x1<x0){float
 static void draw_vline(float y0, float y1, float xc, float th){ if (y1<y0){float t=y0;y0=y1;y1=t;} draw_rect(xc - th*0.5f, y0, th, y1-y0, 0,0,0,1); }
 
 static void draw_arrow(int gx, int gy, int dir) {
-    if (dir==DIR_NONE) return;
+    if (dir==GAME_DIR_NONE) return;
     float x = board_x + gx*tile_px;
     float y = board_y + gy*tile_px;
     float m = tile_px * 0.03f;  // very small margin so arrow fills tile
@@ -257,22 +243,22 @@ static void draw_arrow(int gx, int gy, int dir) {
 
     // Arrows are placed near the tile edge so pieces (centered) do not obscure them
     switch(dir){
-        case DIR_RIGHT: {
+        case GAME_DIR_RIGHT: {
             draw_hline(x+m, x+tile_px-m-head*0.9f, cy, t);
             float tipx = x+tile_px-m; float base = tipx - head;
             draw_triangle(tipx,cy, base, cy-head*0.65f, base, cy+head*0.65f, 0,0,0,1);
         } break;
-        case DIR_LEFT: {
+        case GAME_DIR_LEFT: {
             draw_hline(x+m+head*0.9f, x+tile_px-m, cy, t);
             float tipx = x+m; float base = tipx + head;
             draw_triangle(tipx,cy, base, cy+head*0.65f, base, cy-head*0.65f, 0,0,0,1);
         } break;
-        case DIR_UP: {
+        case GAME_DIR_UP: {
             draw_vline(y+m+head*0.9f, y+tile_px-m, cx, t);
             float tipy = y+m; float base = tipy + head;
             draw_triangle(cx,tipy, cx+head*0.65f, base, cx-head*0.65f, base, 0,0,0,1);
         } break;
-        case DIR_DOWN: {
+        case GAME_DIR_DOWN: {
             draw_vline(y+m, y+tile_px-m-head*0.9f, cx, t);
             float tipy = y+tile_px-m; float base = tipy - head;
             draw_triangle(cx,tipy, cx-head*0.65f, base, cx+head*0.65f, base, 0,0,0,1);
@@ -286,57 +272,17 @@ static void draw_piece(int gx, int gy) {
     float s = tile_px * 0.38f;
     float px = x + (tile_px - s)*0.5f;
     float py = y + (tile_px - s)*0.5f;
-    if (collided[gy][gx])
+    if (game.collided[game_index(&game, gx, gy)])
         draw_rect(px, py, s, s, 0.85f, 0.25f, 0.35f, 1.0f); // red for this turn
     else
         draw_rect(px, py, s, s, 0.22f, 0.45f, 0.98f, 1.0f);
 }
 
 static void place_random_pieces(int count){
-    if (count < 0) count = 0; if (count > W*H) count = W*H;
-    // clear occupancy
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) { occ[y][x]=0; collided[y][x]=0; }
-    // Fisher-Yates over a list of all cells
-    int total = W*H;
-    int cells[W*H];
-    for (int i=0;i<total;i++) cells[i]=i;
-    for (int i=total-1;i>0;i--) {
-        int j = rand_range(i+1);
-        int t=cells[i]; cells[i]=cells[j]; cells[j]=t;
-    }
-    for (int i=0;i<count;i++) {
-        int idx = cells[i]; int x = idx % W; int y = idx / W;
-        occ[y][x] = 1;
-    }
-    pieces_remaining = count;
+    game_place_random_pieces(&game, count);
 }
 
-// ----------------------------------
-// History for step backward
-#define MAX_HISTORY 2048
-typedef struct { unsigned char occ[H][W]; unsigned char collided[H][W]; int eaten; } Snap;
-static Snap history[MAX_HISTORY];
-static int hist_len = 0; // number of saved pre-step states
-
-static void push_history(void){
-    if (hist_len >= MAX_HISTORY) return;
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++){ history[hist_len].occ[y][x]=occ[y][x]; history[hist_len].collided[y][x]=collided[y][x]; }
-    history[hist_len].eaten = eaten;
-    hist_len++;
-}
-static int pop_history(void){
-    if (hist_len <= 0) return 0;
-    hist_len--;
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++){ occ[y][x]=history[hist_len].occ[y][x]; collided[y][x]=history[hist_len].collided[y][x]; }
-    eaten = history[hist_len].eaten;
-    // recompute pieces_remaining
-    int pr=0; for (int y=0;y<H;y++) for (int x=0;x<W;x++) if (occ[y][x]) pr++;
-    pieces_remaining = pr;
-    if (turns>0) turns--; running = 0; // stop auto-run on manual back
-    return 1;
-}
-
-// -----------------------
+// -------------------------------------------------
 // HUD: simple 7-seg digits and letters (T,E,S,P)
 static void draw_seg_h(float x,float y,float w,float t,float r,float g,float b,float a){ draw_rect(x,y,w,t,r,g,b,a);} // horizontal
 static void draw_seg_v(float x,float y,float t,float h,float r,float g,float b,float a){ draw_rect(x,y,t,h,r,g,b,a);} // vertical
@@ -366,10 +312,10 @@ static float draw_number(int n, float x, float y, float scale, float r, float g,
     return x; // return pen x
 }
 
-static void draw_letter_T(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,w,t,1,1,1,1); draw_rect(x+w/2-t/2,y,t,16*s,1,1,1,1);} 
-static void draw_letter_E(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,t,16*s,1,1,1,1); draw_rect(x,y,w,t,1,1,1,1); draw_rect(x,y+8*s-t/2,w*0.8f,t,1,1,1,1); draw_rect(x,y+16*s-t,w,t,1,1,1,1);} 
-static void draw_letter_S(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,w,t,1,1,1,1); draw_rect(x,y+8*s-t/2,w,t,1,1,1,1); draw_rect(x,y+16*s-t,w,t,1,1,1,1); draw_rect(x,y+t, t, 6*s,1,1,1,1); draw_rect(x+w-t,y+8*s, t, 6*s,1,1,1,1);} 
-static void draw_letter_P(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,t,16*s,1,1,1,1); draw_rect(x,y,w,t,1,1,1,1); draw_rect(x+w-t,y+t, t, 6*s,1,1,1,1); draw_rect(x,y+8*s-t/2,w,t,1,1,1,1);} 
+static void draw_letter_T(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,w,t,1,1,1,1); draw_rect(x+w/2-t/2,y,t,16*s,1,1,1,1);}
+static void draw_letter_E(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,t,16*s,1,1,1,1); draw_rect(x,y,w,t,1,1,1,1); draw_rect(x,y+8*s-t/2,w*0.8f,t,1,1,1,1); draw_rect(x,y+16*s-t,w,t,1,1,1,1);}
+static void draw_letter_S(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,w,t,1,1,1,1); draw_rect(x,y+8*s-t/2,w,t,1,1,1,1); draw_rect(x,y+16*s-t,w,t,1,1,1,1); draw_rect(x,y+t, t, 6*s,1,1,1,1); draw_rect(x+w-t,y+8*s, t, 6*s,1,1,1,1);}
+static void draw_letter_P(float x,float y,float s){ float w=10*s,t=2*s; draw_rect(x,y,t,16*s,1,1,1,1); draw_rect(x,y,w,t,1,1,1,1); draw_rect(x+w-t,y+t, t, 6*s,1,1,1,1); draw_rect(x,y+8*s-t/2,w,t,1,1,1,1);}
 
 static void draw_hud(void){
     // Scale HUD relative to tile size; clamp and reduce to ~80%
@@ -394,54 +340,23 @@ static void draw_hud(void){
     draw_rect(x-6, y-6, panel_w, panel_h, 0.00f, 0.00f, 0.00f, 0.25f);
     float px = x, py=y;
     // T: turns
-    draw_letter_T(px, py, s); px += 16*s; px = draw_number(turns, px, py, s, 0.88f,0.88f,0.90f,1.0f);
+    draw_letter_T(px, py, s); px += 16*s; px = draw_number(game.turns, px, py, s, 0.88f,0.88f,0.90f,1.0f);
     // E: eaten
-    px = x; py += 18*s; draw_letter_E(px, py, s); px += 16*s; px = draw_number(eaten, px, py, s, 0.88f,0.88f,0.90f,1.0f);
+    px = x; py += 18*s; draw_letter_E(px, py, s); px += 16*s; px = draw_number(game.eaten, px, py, s, 0.88f,0.88f,0.90f,1.0f);
     // S: score
-    int score = turns + 2*eaten; px = x; py += 18*s; draw_letter_S(px, py, s); px += 16*s; px = draw_number(score, px, py, s, 0.88f,0.88f,0.90f,1.0f);
+    int score = game_score(&game); px = x; py += 18*s; draw_letter_S(px, py, s); px += 16*s; px = draw_number(score, px, py, s, 0.88f,0.88f,0.90f,1.0f);
     // P: pieces (first row to the right)
-    px = x + (90.0f * k); py = y; draw_letter_P(px, py, s); px += 16*s; draw_number(pieces_remaining, px, py, s, 0.60f,0.80f,0.90f,1.0f);
+    px = x + (90.0f * k); py = y; draw_letter_P(px, py, s); px += 16*s; draw_number(game.pieces_remaining, px, py, s, 0.60f,0.80f,0.90f,1.0f);
 }
 
 // -------------------------------------------------
 // Routing + Simulation
-static int dx_for(int dir){ return dir==DIR_RIGHT ? 1 : dir==DIR_LEFT ? -1 : 0; }
-static int dy_for(int dir){ return dir==DIR_DOWN  ? 1 : dir==DIR_UP   ? -1 : 0; }
-
 static int step_once(void) {
-    // Save current state for undo
-    push_history();
-    // Remove any piece that was on the output tile at the start of the turn
-    if (occ[OUT_Y][OUT_X]) occ[OUT_Y][OUT_X] = 0;
-
-    unsigned short nextc[H][W];
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) { nextc[y][x]=0; collided[y][x]=0; }
-
-    // Plan moves
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) if (occ[y][x]) {
-        int dir = dir_map[y][x];
-        if (dir==DIR_NONE) { invalid_flash = 0.65f; return 0; }
-        int nx = x + dx_for(dir);
-        int ny = y + dy_for(dir);
-        if (nx<0||nx>=W||ny<0||ny>=H) { invalid_flash = 0.65f; return 0; }
-        nextc[ny][nx]++;
+    if (!game_step(&game)) {
+        invalid_flash = 0.65f;
+        return 0;
     }
-
-    // Resolve collisions and finalize
-    int new_eaten = 0;
-    int remaining = 0;
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
-        unsigned short c = nextc[y][x];
-        if (c==0) { occ[y][x]=0; }
-        else {
-            if (c>1) { new_eaten += (int)c - 1; collided[y][x]=1; }
-            occ[y][x]=1; remaining++;
-        }
-    }
-    eaten += new_eaten;
-    turns++;
-    pieces_remaining = remaining;
-    if (remaining == 0) running = 0; // stop when board is clear
+    if (game.pieces_remaining == 0) running = 0;
     return 1;
 }
 
@@ -454,7 +369,7 @@ static void ensure_tile_from_xy(int px, int py, int* tx, int* ty){
     if (px < board_x || py < board_y || px >= board_x+board_w || py >= board_y+board_h) { *tx=-1; *ty=-1; return; }
     *tx = (int)((px - board_x)/tile_px);
     *ty = (int)((py - board_y)/tile_px);
-    if (*tx<0||*tx>=W||*ty<0||*ty>=H) { *tx=-1; *ty=-1; }
+    if (*tx<0||*tx>=game.width||*ty<0||*ty>=game.height) { *tx=-1; *ty=-1; }
 }
 
 // removed shape cycling (now single direction per tile)
@@ -470,17 +385,12 @@ void on_pointer(int x, int y, int type, int buttons, int mods) {
     int reverse = (mods & 1) ? 1 : 0; // shift = reverse cycle
     if (!mode_routing) {
         // Placement: toggle piece
-        occ[ty][tx] = occ[ty][tx] ? 0 : 1;
-        // recompute pieces_remaining lazily
-        int pr=0; for(int j=0;j<H;j++) for(int i=0;i<W;i++) if (occ[j][i]) pr++; pieces_remaining=pr;
-        hist_len = 0; // editing invalidates history
+        game_toggle_piece(&game, tx, ty);
+        game_reset_history(&game); // editing invalidates history
     } else {
         // Routing: cycle direction
-        int order[] = {DIR_NONE, DIR_UP, DIR_RIGHT, DIR_DOWN, DIR_LEFT};
-        int n=5, idx=0; for(int i=0;i<n;i++){ if(order[i]==dir_map[ty][tx]){ idx=i; break; }}
-        idx = reverse ? (idx-1+n)%n : (idx+1)%n;
-        dir_map[ty][tx] = order[idx];
-        hist_len = 0; // editing invalidates history
+        game_cycle_dir(&game, tx, ty, reverse);
+        game_reset_history(&game); // editing invalidates history
     }
     last_tx = tx; last_ty = ty;
 }
@@ -495,21 +405,24 @@ void on_key(int code, int down) {
     } else if (code=='S') {
         (void)step_once();
     } else if (code=='Z') {
-        (void)pop_history();
+        if (game_undo(&game)) running = 0;
     } else if (code=='R') {
         // reset state but keep routing
-        for (int y=0;y<H;y++) for (int x=0;x<W;x++) occ[y][x]=0;
-        turns=0; eaten=0; running=0; invalid_flash=0.0f; hist_len=0;
+        game_reset(&game);
+        running=0; invalid_flash=0.0f;
     } else if (code=='C') {
-        for (int y=0;y<H;y++) for (int x=0;x<W;x++) occ[y][x]=0;
-        hist_len=0;
+        game_clear_pieces(&game);
+        game_reset_history(&game);
     } else if (code=='D') {
-        for (int y=0;y<H;y++) for (int x=0;x<W;x++) dir_map[y][x]=DIR_NONE;
-        hist_len=0;
+        game_clear_dirs(&game);
+        game_reset_history(&game);
     } else if (code>='0' && code<='9') {
         int n = (code=='0') ? 10 : (code - '0');
         place_random_pieces(n);
-        turns=0; eaten=0; running=0; invalid_flash=0.0f; hist_len=0;
+        game.turns = 0;
+        game.eaten = 0;
+        running=0; invalid_flash=0.0f;
+        game_reset_history(&game);
     }
 }
 
@@ -517,6 +430,26 @@ void on_key(int code, int down) {
 // Exports
 __attribute__((export_name("set_viewport")))
 void set_viewport(int w, int h) { vp_w=w; vp_h=h; }
+
+__attribute__((export_name("set_game_config")))
+int set_game_config(int w, int h, int out_x, int out_y, int seed, int history_cap) {
+    GameConfig cfg = game_default;
+    if (w > 0) cfg.width = w;
+    if (h > 0) cfg.height = h;
+    if (out_x >= 0) cfg.out_x = out_x;
+    if (out_y >= 0) cfg.out_y = out_y;
+    if (history_cap > 0) cfg.history_cap = history_cap;
+    cfg.seed = (uint32_t)seed;
+
+    if (!game_init(&game, cfg)) return 0;
+    if (seed == 0) {
+        game_seed(&game, now_ms() ^ 0xA53u);
+    }
+    running = 0;
+    invalid_flash = 0.0f;
+    step_accum = 0.0f;
+    return 1;
+}
 
 __attribute__((export_name("init")))
 void init(void) {
@@ -557,10 +490,10 @@ void init(void) {
     gl_enable_vertex_attrib_array(a_pos_tri);
     gl_vertex_attrib_pointer(a_pos_tri, 2, GL_FLOAT, 0, 2*sizeof(float), 0);
 
-    // Clear state
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) { occ[y][x]=0; dir_map[y][x]=DIR_NONE; collided[y][x]=0; }
-    pieces_remaining = 0;
-    rng_seed(now_ms() ^ 0xA53u);
+    if (!game_init(&game, game_default)) {
+        debug_log("game_init failed");
+    }
+    game_seed(&game, now_ms() ^ 0xA53u);
 }
 
 __attribute__((export_name("frame")))
@@ -582,8 +515,16 @@ void frame(float dt) {
 
     draw_grid();
     // Arrows then pieces
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) draw_arrow(x,y,dir_map[y][x]);
-    for (int y=0;y<H;y++) for (int x=0;x<W;x++) if (occ[y][x]) draw_piece(x,y);
+    for (int y=0;y<game.height;y++) {
+        for (int x=0;x<game.width;x++) {
+            draw_arrow(x, y, game_get_dir(&game, x, y));
+        }
+    }
+    for (int y=0;y<game.height;y++) {
+        for (int x=0;x<game.width;x++) {
+            if (game.occ[game_index(&game, x, y)]) draw_piece(x, y);
+        }
+    }
     draw_hud();
 
     // Invalid flash overlay

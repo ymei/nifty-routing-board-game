@@ -33,7 +33,7 @@ Play online: https://ymei.github.io/nifty-routing-board-game/
 
 ## Modes
 - Placement: click to add/remove pieces (one per tile).
-- Routing: click to set each tile’s shift‑out direction (arrow). Shift+Click cycles the direction backward.
+- Routing: click to set each tile’s shift-out direction (arrow). Shift+Click cycles the direction backward.
 
 ## Rules
 - Every turn, each piece moves one tile in the arrow’s direction. Pieces can move into a tile that is currently occupied (moves are simultaneous).
@@ -55,12 +55,19 @@ clang --target=wasm32 -O3 -nostdlib \
   -Wl,--initial-memory=2097152 -Wl,--max-memory=16777216 \
   -Wl,--export-table \
   -Wl,--allow-undefined \
-  -o main.wasm main.c
+  -o main.wasm app_wasm.c game.c
 ```
 Open `index.html` in a local server (any static server). The canvas resizes to the window.
 
 Examples
 - macOS with MacPorts LLVM:
-  - `make -C routing-board CLANG=clang-mp-19`
-- Homebrew LLVM:
-  - `make -C routing-board CLANG=$(brew --prefix llvm)/bin/clang`
+  - `make -C . CLANG=clang-mp-19`
+
+## Runtime config (JS)
+You can configure the board at runtime via query params or JS:
+- Query params: `?w=12&h=8&outx=6&outy=0&seed=123&history=1024`
+- JS: `window.setGameConfig({width:12, height:8, outX:6, outY:0, seed:123, history:1024});`
+
+Notes:
+- `seed=0` uses a random seed.
+- Invalid configs are ignored (see console warning).
